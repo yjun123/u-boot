@@ -579,6 +579,12 @@ S:	Maintained
 F:	configs/Sunchip_CX-A99_defconfig
 W:	https://linux-sunxi.org/Sunchip_CX-A99
 
+TAIQICAT A01 BOARD
+M:	Jun Yan <jerrysteve1101@gmail.com>
+S:	Maintained
+F:	configs/taiqicat_a01_defconfig
+W:	https://linux-sunxi.org/TQC_A01
+
 TANIX TX1 BOARD
 M:	Andre Przywara <andre.przywara@arm.com>
 S:	Maintained
