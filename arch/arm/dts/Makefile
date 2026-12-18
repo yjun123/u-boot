@@ -18,6 +18,8 @@ dtb-$(CONFIG_ARCH_EXYNOS4) += exynos4210-origen.dtb \
 dtb-$(CONFIG_TARGET_HIKEY) += hi6220-hikey.dtb
 dtb-$(CONFIG_TARGET_HIKEY960) += hi3660-hikey960.dtb
 
+dtb-$(CONFIG_TARGET_HONGOUPI_38C) += hi3519dv500-hongoupi-38c.dtb
+
 dtb-$(CONFIG_TARGET_POPLAR) += hi3798cv200-poplar.dtb
 
 dtb-$(CONFIG_ARCH_EXYNOS5) += exynos5250-arndale.dtb \

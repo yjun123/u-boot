@@ -1,0 +1,37 @@
+// SPDX-License-Identifier: GPL-2.0+
+/*
+ * U-Boot additions for the Hi3519DV500 SoC
+ *
+ * Copyright (c) 2026 Jun Yan <jerrysteve1101@gmail.com>
+ */
+
+&crg {
+	bootph-all;
+};
+
+&ioconfig0 {
+	bootph-all;
+};
+
+&uart0_pins {
+	bootph-all;
+};
+
+&uart0 {
+	bootph-all;
+};
+
+/ {
+	sysctrl: system-controller@11020000 {
+		compatible = "syscon";
+		reg = <0x0 0x11020000 0x0 0x1000>;
+	};
+
+	reboot {
+		compatible = "syscon-reboot";
+		regmap = <&sysctrl>;
+		offset = <0x4>;
+		mask = <0x2>;
+		value = <0x2>;
+	};
+};
