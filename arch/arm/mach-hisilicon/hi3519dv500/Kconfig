@@ -1,0 +1,49 @@
+# SPDX-License-Identifier: GPL-2.0+
+#
+# Copyright (c) 2026 Jun Yan <jerrysteve1101@gmail.com>
+
+config SOC_HI3519DV500
+	bool "HiSilicon Hi3519DV500 SoC"
+	select ARM64
+	select DM_SERIAL
+	select PL01X_SERIAL
+	select CLK
+	select CLK_HISILICON
+	select CLK_HI3519DV500
+	select PINCTRL
+	select PINCTRL_FULL
+	select PINCTRL_HISILICON
+	select PINCONF_RECURSIVE
+	select DM_RESET
+	select RESET_HISILICON
+	select SYSRESET
+	select SYSRESET_SYSCON
+	select REGMAP
+	select SYSCON
+	select ARM_SMCCC
+	help
+	  Support for the HiSilicon Hi3519DV500 smart vision SoC.  It is a
+	  dual-core Arm Cortex-A55 SoC with a DWCMSHC eMMC/SD controller,
+	  PL011 UARTs and a GICv3 interrupt controller.
+
+if SOC_HI3519DV500
+
+config SYS_SOC
+	default "hi3519dv500"
+
+choice
+	prompt "Hi3519DV500 board select"
+	help
+	  Select the board to build U-Boot for.  Each board selects the
+	  matching device tree and board directory.
+
+config TARGET_HONGOUPI_38C
+	bool "Ebaina HongouPI 38C"
+	help
+	  Support for the Ebaina HongouPI 38C board (G16DV5_38C core board)
+	  based on the HiSilicon Hi3519DV500 SoC.  It features 1 GiB DRAM,
+	  4-bit eMMC and a PL011 UART0 console.
+
+endchoice
+
+endif

@@ -1,0 +1,12 @@
+# SPDX-License-Identifier: GPL-2.0+
+#
+# Copyright (c) 2026 Jun Yan <jerrysteve1101@gmail.com>
+
+if ARCH_HISILICON
+
+config SYS_ARCH
+	default "arm"
+
+source "arch/arm/mach-hisilicon/hi3519dv500/Kconfig"
+
+endif
