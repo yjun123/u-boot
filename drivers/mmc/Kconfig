@@ -622,6 +622,18 @@ config MMC_SDHCI_CV1800B
 
 	  If unsure, say N.
 
+config MMC_SDHCI_HI3519DV500
+	bool "SDHCI support for the HiSilicon Hi3519DV500 controller"
+	depends on MMC_SDHCI
+	depends on OF_CONTROL
+	help
+	  This selects the HiSilicon Hi3519DV500 SD/SDIO/eMMC driver.
+
+	  If you have a controller with this interface,
+	  say Y here.
+
+	  If unsure, say N.
+
 config MMC_SDHCI_AM654
 	bool "SDHCI Controller on TI's Am654 devices"
 	depends on ARCH_K3
