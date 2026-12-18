@@ -332,6 +332,22 @@ F:	arch/arm/include/asm/arch-hi6220/
 F:	arch/arm/include/asm/arch-hi3660/
 F:	arch/arm/mach-histb
 
+ARM HISILICON HI3519DV500
+M:	Jun Yan <jerrysteve1101@gmail.com>
+S:	Maintained
+F:	arch/arm/dts/hi3519dv500*
+F:	arch/arm/include/asm/arch-hi3519dv500/
+F:	arch/arm/mach-hisilicon/
+F:	board/ebaina/hongoupi-38c/
+F:	configs/hongoupi-38c_defconfig
+F:	doc/board/hisilicon/hi3519dv500.rst
+F:	drivers/clk/hisilicon/
+F:	drivers/mmc/hi3519dv500_sdhci.c
+F:	drivers/pinctrl/hisilicon/
+F:	include/configs/hongoupi-38c.h
+F:	include/dt-bindings/clock/hi3519dv500-clock.h
+F:	include/dt-bindings/pinctrl/pinctrl-hi3519dv500.h
+
 ARM HPE GXP ARCHITECTURE
 M:	Jean-Marie Verdun <verdun@hpe.com>
 M:	Nick Hawkins <nick.hawkins@hpe.com>
