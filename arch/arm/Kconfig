@@ -646,6 +646,13 @@ config ARCH_DAVINCI
 	help
 	  Support for TI's DaVinci platform.
 
+config ARCH_HISILICON
+	bool "HiSilicon SoCs"
+	select DM
+	select OF_CONTROL
+	help
+	  Support for HiSilicon SoCs.
+
 config ARCH_HISTB
 	bool "Hisilicon HiSTB SoCs"
 	select DM
@@ -2317,6 +2324,8 @@ source "arch/arm/mach-hpe/gxp/Kconfig"
 
 source "arch/arm/mach-highbank/Kconfig"
 
+source "arch/arm/mach-hisilicon/Kconfig"
+
 source "arch/arm/mach-histb/Kconfig"
 
 source "arch/arm/mach-integrator/Kconfig"
@@ -2458,6 +2467,7 @@ source "board/nxp/lx2160a/Kconfig"
 source "board/grinn/chiliboard/Kconfig"
 source "board/hisilicon/hikey/Kconfig"
 source "board/hisilicon/hikey960/Kconfig"
+source "board/ebaina/hongoupi-38c/Kconfig"
 source "board/hisilicon/poplar/Kconfig"
 source "board/isee/igep003x/Kconfig"
 source "board/kontron/sl28/Kconfig"
