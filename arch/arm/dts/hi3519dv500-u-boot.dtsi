@@ -1,0 +1,66 @@
+// SPDX-License-Identifier: GPL-2.0+
+/*
+ * U-Boot additions for the Hi3519DV500 SoC
+ *
+ * Copyright (c) 2026 Jun Yan <jerrysteve1101@gmail.com>
+ */
+
+&crg {
+	bootph-all;
+};
+
+&ioconfig0 {
+	bootph-all;
+};
+
+&uart0_pins {
+	bootph-all;
+};
+
+&uart0 {
+	bootph-all;
+};
+
+/* Only the eMMC controller is used by U-Boot in this first version */
+&mmc1 {
+	status = "disabled";
+};
+
+&mmc2 {
+	status = "disabled";
+};
+
+/ {
+	/*
+	 * U-Boot starts before BL31 and must not issue PSCI calls through the
+	 * vendor loader, which traps lower-EL SMC calls and powers the core
+	 * down.  The kernel DTB still carries these nodes.
+	 */
+	/delete-node/ firmware;
+	/delete-node/ psci;
+
+	/*
+	 * BL31 lives at 0x40010000..0x40030000 and is started late, after
+	 * U-Boot has already relocated.  Reserve the full DRAM range for
+	 * U-Boot so its memory map matches the hardware.
+	 */
+	/delete-node/ memory@40030000;
+
+	memory@40000000 {
+		device_type = "memory";
+		reg = <0x0 0x40000000 0x0 0x40000000>;
+	};
+
+	sysctrl: system-controller@11020000 {
+		compatible = "syscon";
+		reg = <0x0 0x11020000 0x0 0x1000>;
+	};
+
+	reboot {
+		compatible = "syscon-reboot";
+		regmap = <&sysctrl>;
+		offset = <0x4>;
+		mask = <0x2>;
+		value = <0x2>;
+	};
+};
