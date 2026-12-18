@@ -1,0 +1,161 @@
+.. SPDX-License-Identifier: GPL-2.0-or-later
+
+Hi3519DV500
+===========
+
+Board information
+-----------------
+
+The Hi3519DV500 is a HiSilicon smart vision SoC with:
+
+* Dual-core Arm Cortex-A55
+* LPDDR4/DDR4 memory interface
+* DWCMSHC eMMC/SD controller
+* PL011 UART console
+* GICv3
+
+The supported board is the Ebaina HongouPI 38C (G16DV5_38C core board), which
+boots from a 4-bit eMMC:
+
+* SoC: HiSilicon Hi3519DV500
+* DRAM: 1 GiB at 0x40000000
+* Console: UART0 at 0x11040000, 115200 8N1
+* Storage: eMMC on the first DWCMSHC controller
+
+The SoC support is split in the usual mainline layers:
+
+* ``arch/arm/mach-hisilicon/hi3519dv500/``: MMU map, DRAM setup and CPU
+  identification
+* ``drivers/clk/hisilicon/``: CRG clock driver (fixed roots, muxes and gates)
+* ``drivers/pinctrl/hisilicon/``: IO configuration (pinmux and pad settings)
+* ``drivers/reset/reset-hisilicon.c``: CRG reset lines, bound to the same node
+* ``drivers/mmc/hi3519dv500_sdhci.c``: DWCMSHC SDHCI glue
+
+Boot chain
+----------
+
+The SoC boot ROM does not load U-Boot directly.  It starts a vendor loader
+(GSL) from the beginning of the boot medium; GSL initialises and trains the
+DRAM, then starts the first CPU core, which jumps to U-Boot at EL1.  GSL stays
+resident on the other core and can only be driven through the shared mailbox.
+
+U-Boot therefore runs as BL33 at EL1 without a secure monitor.  BL31 is not
+available when U-Boot starts; it has to be started later through GSL, and the
+vendor BL31 hands over to the kernel as its next image.  This is what the
+``ipcboot`` command implements: it loads the kernel and device tree, asks GSL
+to start BL31, and finally passes the kernel entry point and the device tree
+address to BL31, which makes PSCI available to Linux.
+
+::
+
+    Boot ROM -> GSL (DRAM init) -> U-Boot (core1, EL1)
+                                     |
+                                     | ipcboot
+                                     v
+                                   GSL (core0, EL3) -> BL31 (EL3)
+                                                         |
+                                                         v
+                                                       Linux (EL1)
+
+If BL31 is not started, the kernel must not be entered directly: the vendor
+loader traps SMC calls from the lower exception level and powers the calling
+core down, so PSCI probing would immediately hang the boot.  Always start BL31
+before handing over the kernel.
+
+Building
+--------
+
+The U-Boot binary is linked at 0x48800000 and is position-dependent, matching
+the address the vendor decompressor jumps to::
+
+    make CROSS_COMPILE=aarch64-linux-gnu- hongoupi-38c_defconfig
+    make CROSS_COMPILE=aarch64-linux-gnu-
+
+The resulting ``u-boot.bin`` contains the appended device tree.
+
+Packaging
+---------
+
+The vendor boot image is produced by the HiSilicon SDK and consists of GSL, a
+small hardware decompressor and a compressed copy of U-Boot.  The decompressor
+is part of the vendor U-Boot sources; it is configured with the same text base
+as mainline U-Boot, so it can be reused unchanged.
+
+1. Configure the vendor U-Boot tree once and build the ``gzip`` helper from the
+   SDK::
+
+       cd u-boot-2022.07
+       make ARCH=arm CROSS_COMPILE=aarch64-linux-gnu- hongoupi-38c_defconfig
+       make -C ../../gzip/
+       cp ../../gzip/bin/gzip arch/arm/cpu/armv8/hi3519dv500/hw_compressed/
+
+2. Copy the mainline ``u-boot.bin`` over the vendor one and build the
+   decompressor stub::
+
+       cp /path/to/u-boot/u-boot.bin ./u-boot.bin
+       make ARCH=arm CROSS_COMPILE=aarch64-linux-gnu- u-boot-z.bin
+
+   The resulting ``u-boot-hi3519dv500.bin`` decompresses U-Boot to 0x48800000.
+
+3. Copy it to the image tool input as ``u-boot-original.bin``, together with
+   ``gsl.bin`` and ``reg_info.bin``, and run ``oem_quick_build.py`` to create
+   ``boot_image.bin``.
+
+4. Write ``boot_image.bin`` to the beginning of the boot medium.  The vendor
+   BL31 partition stays untouched.
+
+The compressed U-Boot is about 245 KiB with the default configuration.  The
+boot image has to fit in the 512 KiB boot area together with GSL and the
+decompressor; if it grows beyond that, enlarge the boot area in the vendor
+burn table and update ``blkdevparts`` and the environment offsets.
+
+Environment and storage layout
+------------------------------
+
+The default environment is generated from
+``board/ebaina/hongoupi-38c/hongoupi-38c.env``.  It assumes the vendor eMMC
+layout and exposes the root file system as a virtual block device with
+``blkmap``, because the boot image occupies sector 0 and the medium therefore
+has no partition table::
+
+    offset      size       content
+    0x000000    512 KiB    boot image (GSL + U-Boot)
+    0x080000    512 KiB    U-Boot environment
+    0x100000    512 KiB    BL31
+    0x180000    16896 KiB  vendor kernel partition (unused)
+    0x1200000   ...        root file system (ext4)
+
+The kernel image and device tree are loaded from ``/boot`` of the root file
+system.  ``bl31_blk`` and ``rootfs_blk`` in the environment are 512-byte block
+numbers and must be adjusted if the vendor layout differs; they have to match
+the ``blkdevparts`` value in ``bootargs``.  Linux uses ``blkdevparts`` to
+derive ``/dev/mmcblk0p5`` for the root file system.
+
+The vendor environment is stored at the same offset as the U-Boot environment.
+Mainline U-Boot uses a smaller environment size (64 KiB), so the vendor
+environment fails its CRC check and U-Boot starts with the defaults built into
+the binary.  Running ``env save`` then stores an environment that only mainline
+U-Boot can read; the vendor environment can be restored by re-flashing the
+environment partition.
+
+A fresh environment is also available with ``env default -a`` followed by
+``env save``.
+
+Booting
+-------
+
+The default ``bootcmd`` runs ``boot_ext4``, which:
+
+* maps the root file system with ``blkmap``,
+* loads ``/boot/Image`` and ``/boot/${fdtfile}``,
+* reads BL31 from its raw region and starts it,
+* calls ``ipcboot kernel``.
+
+Known limitations
+-----------------
+
+* eMMC transfers are limited to 52 MHz high-speed mode; HS200 needs DLL tuning
+  and is not implemented yet.
+* Only the PL011 console and eMMC are supported.  Ethernet, USB and the SPI
+  flash controller are not enabled.
+* Multi-core boot requires the vendor BL31 binary.
