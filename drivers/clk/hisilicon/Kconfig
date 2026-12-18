@@ -1,0 +1,21 @@
+# SPDX-License-Identifier: GPL-2.0+
+#
+# Copyright (c) 2026 Jun Yan <jerrysteve1101@gmail.com>
+
+config CLK_HISILICON
+	bool "Clock support for HiSilicon SoCs"
+	depends on CLK
+	help
+	  Enable the common clock framework and the HiSilicon CRG drivers.
+	  The drivers describe the root clocks, muxes and gates of the SoC
+	  clock generators.
+
+if CLK_HISILICON
+
+config CLK_HI3519DV500
+	bool "HiSilicon Hi3519DV500 clock support"
+	help
+	  Support for the clock and reset generator (CRG) of the HiSilicon
+	  Hi3519DV500 SoC.
+
+endif
