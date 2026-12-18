@@ -1,0 +1,23 @@
+if TARGET_HONGOUPI_38C
+
+config SYS_BOARD
+	default "hongoupi-38c"
+
+config SYS_VENDOR
+	default "ebaina"
+
+config SYS_CONFIG_NAME
+	default "hongoupi-38c"
+
+config HI3519DV500_IPBOOT
+	bool "Late BL31 boot handoff"
+	depends on ARM64
+	help
+	  The vendor boot chain leaves a loader on the second core and runs
+	  U-Boot as BL33 at EL1 on the first one.  BL31 can only be started
+	  by that loader, and it expects to be handed the kernel as its next
+	  image.  Enable this to receive the kernel and device tree from the
+	  standard boot flow and pass them to BL31 through the shared
+	  mailbox before jumping to it.
+
+endif
