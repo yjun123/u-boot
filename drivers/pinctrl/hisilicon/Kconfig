@@ -1,0 +1,11 @@
+# SPDX-License-Identifier: GPL-2.0+
+#
+# Copyright (c) 2026 Jun Yan <jerrysteve1101@gmail.com>
+
+config PINCTRL_HISILICON
+	bool "HiSilicon pinctrl driver"
+	depends on DM && PINCTRL
+	select PINCONF
+	help
+	  Support for the IO configuration (pinmux and pad configuration)
+	  blocks of HiSilicon SoCs.
