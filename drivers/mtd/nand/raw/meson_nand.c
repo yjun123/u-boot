@@ -80,6 +80,8 @@
 
 #define NFC_SHORT_MODE_ECC_SZ	384
 
+#define NFC_CMD_RAW_LEN		GENMASK(13, 0)
+
 #define ECC_CHECK_RETURN_FF	-1
 
 #define NAND_CE0		(0xe << 10)
@@ -149,6 +151,7 @@ struct meson_nfc_nand_chip {
 	u32 bch_mode;
 	u8 *data_buf;
 	__le64 *info_buf;
+	struct nand_ecclayout ecc_layout;
 	u32 nsels;
 	u8 sels[];
 };
@@ -218,6 +221,9 @@ static void meson_nfc_nand_select_chip(struct mtd_info *mtd, int chip)
 	struct meson_nfc_nand_chip *meson_chip = to_meson_nand(nand);
 	struct meson_nfc *nfc = nand_get_controller_data(nand);
 
+	if (chip < 0 || chip >= meson_chip->nsels)
+		return;
+
 	nfc->param.chip_select = meson_chip->sels[chip] ? NAND_CE1 : NAND_CE0;
 }
 
@@ -278,6 +284,45 @@ static void meson_nfc_cmd_access(struct nand_chip *nand, bool raw, bool dir, int
 		meson_nfc_cmd_seed(nfc, page);
 
 	writel(cmd, nfc->reg_base + NFC_REG_CMD);
+}
+
+static void meson_nfc_rw_cmd_prepare_and_execute(struct nand_chip *nand,
+						 int page, bool in)
+{
+	struct mtd_info *mtd = nand_to_mtd(nand);
+	struct meson_nfc *nfc = nand_get_controller_data(nand);
+	u32 cs = nfc->param.chip_select;
+	u32 cmd;
+
+	cmd = cs | NFC_CMD_CLE | (in ? NAND_CMD_READ0 : NAND_CMD_SEQIN);
+	writel(cmd, nfc->reg_base + NFC_REG_CMD);
+
+	/* Column address is always 0 for page operations. */
+	cmd = cs | NFC_CMD_ALE;
+	writel(cmd, nfc->reg_base + NFC_REG_CMD);
+	if (mtd->writesize > 512) {
+		cmd = cs | NFC_CMD_ALE;
+		writel(cmd, nfc->reg_base + NFC_REG_CMD);
+	}
+
+	cmd = cs | NFC_CMD_ALE | ((page >> 0) & 0xff);
+	writel(cmd, nfc->reg_base + NFC_REG_CMD);
+	cmd = cs | NFC_CMD_ALE | ((page >> 8) & 0xff);
+	writel(cmd, nfc->reg_base + NFC_REG_CMD);
+	if (nand->options & NAND_ROW_ADDR_3) {
+		cmd = cs | NFC_CMD_ALE | ((page >> 16) & 0xff);
+		writel(cmd, nfc->reg_base + NFC_REG_CMD);
+	}
+
+	if (in) {
+		cmd = cs | NFC_CMD_CLE | NAND_CMD_READSTART;
+		writel(cmd, nfc->reg_base + NFC_REG_CMD);
+		meson_nfc_cmd_idle(nfc, NAND_TWB_TIME_CYCLE);
+		nand_wait_ready(mtd);
+		nand_exit_status_op(nand);
+	} else {
+		meson_nfc_cmd_idle(nfc, NAND_TWB_TIME_CYCLE);
+	}
 }
 
 static void meson_nfc_drain_cmd(struct meson_nfc *nfc)
@@ -446,7 +491,7 @@ static int meson_nfc_dma_buffer_setup(struct nand_chip *nand, void *databuf,
 	int ret;
 	u32 cmd;
 
-	nfc->daddr = dma_map_single(databuf, datalen, DMA_BIDIRECTIONAL);
+	nfc->daddr = dma_map_single(databuf, datalen, dir);
 	ret = dma_mapping_error(nfc->dev, nfc->daddr);
 	if (ret)
 		return ret;
@@ -458,8 +503,7 @@ static int meson_nfc_dma_buffer_setup(struct nand_chip *nand, void *databuf,
 	writel(cmd, nfc->reg_base + NFC_REG_CMD);
 
 	if (infobuf) {
-		nfc->iaddr = dma_map_single(infobuf, infolen,
-					    DMA_BIDIRECTIONAL);
+		nfc->iaddr = dma_map_single(infobuf, infolen, dir);
 		ret = dma_mapping_error(nfc->dev, nfc->iaddr);
 		if (ret) {
 			dma_unmap_single(nfc->daddr, datalen, dir);
@@ -515,6 +559,8 @@ static void meson_nfc_read_buf(struct mtd_info *mtd, u8 *buf, int size)
 	if (ret) {
 		pr_err("Failed to setup DMA buffer %p/%p\n", dma_buf,
 		       meson_chip->info_buf);
+		if (buf != dma_buf)
+			dma_free_coherent(dma_buf);
 		return;
 	}
 
@@ -555,6 +601,8 @@ static void meson_nfc_write_buf(struct mtd_info *mtd, const u8 *buf, int size)
 					 0, DMA_TO_DEVICE);
 	if (ret) {
 		pr_err("Failed to setup DMA buffer %p\n", dma_buf);
+		if (buf != dma_buf)
+			dma_free_coherent(dma_buf);
 		return;
 	}
 
@@ -572,12 +620,14 @@ static void meson_nfc_write_buf(struct mtd_info *mtd, const u8 *buf, int size)
 static int meson_nfc_write_page_sub(struct nand_chip *nand,
 				    int page, bool raw)
 {
-	const struct mtd_info *mtd = nand_to_mtd(nand);
+	struct mtd_info *mtd = nand_to_mtd(nand);
 	struct meson_nfc_nand_chip *meson_chip = to_meson_nand(nand);
 	struct meson_nfc *nfc = nand_get_controller_data(nand);
 	int data_len, info_len;
 	int ret;
 	u32 cmd;
+
+	meson_nfc_rw_cmd_prepare_and_execute(nand, page, false);
 
 	data_len =  mtd->writesize + mtd->oobsize;
 	info_len = nand->ecc.steps * PER_INFO_BYTE;
@@ -595,6 +645,9 @@ static int meson_nfc_write_page_sub(struct nand_chip *nand,
 
 	cmd = nfc->param.chip_select | NFC_CMD_CLE | NAND_CMD_PAGEPROG;
 	writel(cmd, nfc->reg_base + NFC_REG_CMD);
+	meson_nfc_cmd_idle(nfc, NAND_TWB_TIME_CYCLE);
+
+	nand_wait_ready(mtd);
 
 	meson_nfc_dma_buffer_release(nand, data_len, info_len, DMA_TO_DEVICE);
 
@@ -604,7 +657,7 @@ static int meson_nfc_write_page_sub(struct nand_chip *nand,
 static int meson_nfc_write_page_raw(struct mtd_info *mtd, struct nand_chip *chip,
 				    const u8 *buf, int oob_required, int page)
 {
-	meson_nfc_set_data_oob(chip, buf, oob_required ? chip->oob_poi : NULL);
+	meson_nfc_set_data_oob(chip, buf, chip->oob_poi);
 
 	return meson_nfc_write_page_sub(chip, page, true);
 }
@@ -651,6 +704,8 @@ static int meson_nfc_read_page_sub(struct nand_chip *nand,
 	u32 data_len, info_len;
 	int ret;
 
+	meson_nfc_rw_cmd_prepare_and_execute(nand, page, true);
+
 	data_len = mtd->writesize + mtd->oobsize;
 	info_len = nand->ecc.steps * PER_INFO_BYTE;
 
@@ -680,7 +735,7 @@ static int meson_nfc_read_page_raw(struct mtd_info *mtd, struct nand_chip *chip,
 	if (ret)
 		return ret;
 
-	meson_nfc_get_data_oob(chip, buf, oob_required ? chip->oob_poi : NULL);
+	meson_nfc_get_data_oob(chip, buf, chip->oob_poi);
 
 	return 0;
 }
@@ -697,8 +752,7 @@ static int meson_nfc_read_page_hwecc(struct mtd_info *mtd, struct nand_chip *chi
 	if (ret)
 		return ret;
 
-	if (oob_required)
-		meson_nfc_get_user_byte(chip, chip->oob_poi);
+	meson_nfc_get_user_byte(chip, chip->oob_poi);
 
 	ret = meson_nfc_ecc_correct(chip, &bitflips, &correct_bitmap);
 
@@ -706,8 +760,7 @@ static int meson_nfc_read_page_hwecc(struct mtd_info *mtd, struct nand_chip *chi
 		if (buf)
 			memset(buf, 0xff, mtd->writesize);
 
-		if (oob_required)
-			memset(chip->oob_poi, 0xff, mtd->oobsize);
+		memset(chip->oob_poi, 0xff, mtd->oobsize);
 	} else if (ret < 0) {
 		struct nand_ecc_ctrl *ecc;
 		int i;
@@ -716,8 +769,6 @@ static int meson_nfc_read_page_hwecc(struct mtd_info *mtd, struct nand_chip *chi
 			mtd->ecc_stats.failed++;
 			return bitflips;
 		}
-
-		chip->cmdfunc(mtd, NAND_CMD_READ0, 0, page);
 
 		ret = meson_nfc_read_page_raw(mtd, chip, buf, 1, page);
 		if (ret)
@@ -753,63 +804,20 @@ static int meson_nfc_read_page_hwecc(struct mtd_info *mtd, struct nand_chip *chi
 static int meson_nfc_read_oob_raw(struct mtd_info *mtd, struct nand_chip *chip,
 				  int page)
 {
-	int ret;
-
-	ret = nand_read_page_op(chip, page, 0, NULL, 0);
-	if (ret)
-		return ret;
-
 	return meson_nfc_read_page_raw(mtd, chip, NULL, 1, page);
 }
 
 static int meson_nfc_read_oob(struct mtd_info *mtd, struct nand_chip *chip,
 			      int page)
 {
-	int ret;
-
-	ret = nand_read_page_op(chip, page, 0, NULL, 0);
-	if (ret)
-		return ret;
-
 	return meson_nfc_read_page_hwecc(mtd, chip, NULL, 1, page);
-}
-
-static int meson_nfc_write_oob_raw(struct mtd_info *mtd, struct nand_chip *chip,
-				   int page)
-{
-	int ret;
-
-	ret = nand_prog_page_begin_op(chip, page, 0, NULL, 0);
-	if (ret)
-		return ret;
-
-	ret = meson_nfc_write_page_raw(mtd, chip, NULL, 1, page);
-	if (ret)
-		return ret;
-
-	return nand_prog_page_end_op(chip);
-}
-
-static int meson_nfc_write_oob(struct mtd_info *mtd, struct nand_chip *chip,
-			       int page)
-{
-	int ret;
-
-	ret = nand_prog_page_begin_op(chip, page, 0, NULL, 0);
-	if (ret)
-		return ret;
-
-	ret = meson_nfc_write_page_hwecc(mtd, chip, NULL, 1, page);
-	if (ret)
-		return ret;
-
-	return nand_prog_page_end_op(chip);
 }
 
 static void meson_nfc_nand_cmd_function(struct mtd_info *mtd, unsigned int command,
 					int column, int page_addr)
 {
 	struct nand_chip *chip = mtd_to_nand(mtd);
+	struct meson_nfc *nfc = nand_get_controller_data(chip);
 
 	chip->cmd_ctrl(mtd, command, NAND_NCE | NAND_CLE | NAND_CTRL_CHANGE);
 
@@ -846,11 +854,32 @@ static void meson_nfc_nand_cmd_function(struct mtd_info *mtd, unsigned int comma
 		case NAND_CMD_READ0:
 			chip->cmd_ctrl(mtd, NAND_CMD_READSTART,
 				       NAND_NCE | NAND_CLE | NAND_CTRL_CHANGE);
-			fallthrough;
-		case NAND_CMD_PARAM:
+			meson_nfc_cmd_idle(nfc, NAND_TWB_TIME_CYCLE);
 			nand_wait_ready(mtd);
 			nand_exit_status_op(chip);
+			break;
+		case NAND_CMD_RNDOUT:
+			/* No ready / busy check necessary */
+			chip->cmd_ctrl(mtd, NAND_CMD_RNDOUTSTART,
+				       NAND_NCE | NAND_CLE | NAND_CTRL_CHANGE);
+			break;
+		case NAND_CMD_PARAM:
+			/*
+			 * Wait tR without sending NAND_CMD_STATUS, which
+			 * would abort the parameter page data output.
+			 */
+			mdelay(1);
+			break;
 		}
+	}
+
+	if (command == NAND_CMD_RESET) {
+		ndelay(100);
+		nand_wait_ready(mtd);
+		nand_exit_status_op(chip);
+	} else if (command == NAND_CMD_PAGEPROG ||
+		   command == NAND_CMD_ERASE2) {
+		meson_nfc_cmd_idle(nfc, NAND_TWB_TIME_CYCLE);
 	}
 }
 
@@ -917,15 +946,12 @@ static int meson_nfc_dev_ready(struct mtd_info *mtd)
 
 	chip->cmdfunc(mtd, NAND_CMD_STATUS, -1, -1);
 
-	do {
-		int status;
+	while (time_out_cnt++ < NFC_DEV_READY_TICK_MAX) {
+		if (chip->read_byte(mtd) & NAND_STATUS_READY)
+			return 1;
+	}
 
-		status = (int)chip->read_byte(mtd);
-		if (status & NAND_STATUS_READY)
-			break;
-	} while (time_out_cnt++ < NFC_DEV_READY_TICK_MAX);
-
-	return time_out_cnt != NFC_DEV_READY_TICK_MAX;
+	return 0;
 }
 
 static int meson_chip_buffer_init(struct nand_chip *nand)
@@ -992,29 +1018,30 @@ static const struct nand_ecc_caps meson_axg_ecc_caps = {
  * AA - user bytes.
  * BB, CC, DD, EE - ECC code bytes for each step.
  */
-static struct nand_ecclayout nand_oob;
-
 static void meson_nfc_init_nand_oob(struct nand_chip *nand)
 {
+	struct meson_nfc_nand_chip *meson_chip = to_meson_nand(nand);
+	struct nand_ecclayout *layout = &meson_chip->ecc_layout;
 	int section_size = 2 + nand->ecc.bytes;
 	int i;
 	int k;
 
-	nand_oob.eccbytes = nand->ecc.steps * nand->ecc.bytes;
+	memset(layout, 0, sizeof(*layout));
+	layout->eccbytes = nand->ecc.steps * nand->ecc.bytes;
 	k = 0;
 
 	for (i = 0; i < nand->ecc.steps; i++) {
 		int j;
 
 		for (j = 0; j < nand->ecc.bytes; j++)
-			nand_oob.eccpos[k++] = (i * section_size) + 2 + j;
+			layout->eccpos[k++] = (i * section_size) + 2 + j;
 
-		nand_oob.oobfree[i].offset = (i * section_size);
-		nand_oob.oobfree[i].length = 2;
+		layout->oobfree[i].offset = (i * section_size);
+		layout->oobfree[i].length = 2;
 	}
 
-	nand_oob.oobavail = 2 * nand->ecc.steps;
-	nand->ecc.layout = &nand_oob;
+	layout->oobavail = 2 * nand->ecc.steps;
+	nand->ecc.layout = layout;
 }
 
 static int meson_nfc_init_ecc(struct nand_chip *nand, ofnode node)
@@ -1080,13 +1107,15 @@ static int meson_nfc_nand_chip_init(struct udevice *dev, struct meson_nfc *nfc,
 		}
 	}
 
-	meson_chip = malloc(sizeof(*meson_chip) + nsels * sizeof(meson_chip->sels[0]));
+	meson_chip = calloc(1, sizeof(*meson_chip) + nsels * sizeof(meson_chip->sels[0]));
 	if (!meson_chip) {
 		dev_err(dev, "failed to allocate memory for chip\n");
 		return -ENOMEM;
 	}
 
 	meson_chip->nsels = nsels;
+	for (i = 0; i < nsels; i++)
+		meson_chip->sels[i] = cs[i];
 	nand = &meson_chip->nand;
 
 	nand->flash_node = node;
@@ -1112,10 +1141,9 @@ static int meson_nfc_nand_chip_init(struct udevice *dev, struct meson_nfc *nfc,
 	nand->ecc.write_page_raw = meson_nfc_write_page_raw;
 
 	nand->ecc.read_oob = meson_nfc_read_oob;
-	nand->ecc.write_oob = meson_nfc_write_oob;
 	nand->ecc.read_oob_raw = meson_nfc_read_oob_raw;
-	nand->ecc.write_oob_raw = meson_nfc_write_oob_raw;
 
+	nand->ecc.options |= NAND_ECC_CUSTOM_PAGE_ACCESS;
 	nand->ecc.algo = NAND_ECC_BCH;
 
 	mtd = nand_to_mtd(nand);
@@ -1123,6 +1151,23 @@ static int meson_nfc_nand_chip_init(struct udevice *dev, struct meson_nfc *nfc,
 	ret = nand_scan_ident(mtd, 1, NULL);
 	if (ret) {
 		dev_err(dev, "'nand_scan_ident()' failed: %d\n", ret);
+		goto err_chip_free;
+	}
+
+	if (nand->bbt_options & NAND_BBT_USE_FLASH)
+		nand->bbt_options |= NAND_BBT_NO_OOB;
+
+	if (nand->options & NAND_BUSWIDTH_16) {
+		dev_err(dev, "16bits bus width not supported\n");
+		ret = -EINVAL;
+		goto err_chip_free;
+	}
+
+	if (mtd->writesize + mtd->oobsize > NFC_CMD_RAW_LEN) {
+		dev_err(dev, "too big write size in raw mode: %d > %ld\n",
+			mtd->writesize + mtd->oobsize,
+			(unsigned long)NFC_CMD_RAW_LEN);
+		ret = -EINVAL;
 		goto err_chip_free;
 	}
 
